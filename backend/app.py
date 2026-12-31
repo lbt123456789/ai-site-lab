@@ -46,7 +46,12 @@ def post_json(url, payload, headers):
     with urllib.request.urlopen(req, timeout=120) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
-def call_model(mode, text, provider=None):
+LOCAL_MODELS = {
+    "qwen": ("modelscope.cn/Qwen/Qwen2.5-1.5B-Instruct-GGUF", "本地千问"),
+    "deepseek-local": ("modelscope.cn/unsloth/DeepSeek-R1-Distill-Qwen-1.5B-GGUF", "本地 DeepSeek"),
+}
+
+def call_model(mode, text, provider=None, local_model=None):
     messages = [
         {"role": "system", "content": PROMPTS.get(mode, PROMPTS["xhs"])},
         {"role": "user", "content": text},
@@ -56,14 +61,17 @@ def call_model(mode, text, provider=None):
         raise RuntimeError("不支持的模型")
     if provider == "ollama":
         base = os.environ.get("OLLAMA_BASE_URL", "http://host.docker.internal:11434").rstrip("/")
-        model = os.environ.get("OLLAMA_MODEL", "modelscope.cn/Qwen/Qwen2.5-1.5B-Instruct-GGUF")
+        chosen = LOCAL_MODELS.get(local_model or "qwen")
+        if not chosen:
+            raise RuntimeError("不支持的本地模型")
+        model, label = chosen
         res = post_json(
             base + "/api/chat",
             {"model": model, "messages": messages, "stream": False},
             {"Content-Type": "application/json"},
         )
         tokens = int(res.get("prompt_eval_count") or 0) + int(res.get("eval_count") or 0)
-        return res["message"]["content"], tokens, "本地千问"
+        return res["message"]["content"], tokens, label
     key = load_key()
     if not key:
         raise RuntimeError("没有找到 DEEPSEEK_API_KEY")
@@ -106,12 +114,13 @@ class Handler(BaseHTTPRequestHandler):
         mode = req_data.get("mode", "xhs")
         text = (req_data.get("text") or "").strip()
         provider = (req_data.get("provider") or "").strip().lower() or None
+        local_model = (req_data.get("local_model") or "").strip().lower() or None
         if not text:
             self._send(400, {"error": "请先输入内容"})
             return
         t0 = time.time()
         try:
-            result, tokens, provider = call_model(mode, text, provider)
+            result, tokens, provider = call_model(mode, text, provider, local_model)
             cost = round(time.time() - t0, 2)
             print(f"[调用成功] 模型={provider} 功能={mode} 耗时={cost}秒 消耗Token={tokens}", flush=True)
             self._send(200, {"result": result, "provider": provider})

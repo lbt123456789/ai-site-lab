@@ -10,10 +10,22 @@
     .modes { display: flex; gap: 10px; flex-wrap: wrap; margin: 16px 0; }
     .mode-btn { padding: 8px 14px; border: 1px solid #d9d9d9; border-radius: 8px; background: #fff; cursor: pointer; font-size: 14px; }
     .mode-btn.active { background: #1677ff; color: #fff; border-color: #1677ff; }
-    textarea { width: 100%; height: 120px; padding: 12px; border: 1px solid #d9d9d9; border-radius: 8px; font-size: 14px; box-sizing: border-box; resize: vertical; }
-    .submit-btn { margin-top: 12px; padding: 10px 22px; background: #1677ff; color: #fff; border: none; border-radius: 8px; font-size: 15px; cursor: pointer; }
+    .composer { border: 1px solid #d9d9d9; border-radius: 16px; background: #fff; padding: 8px 10px 10px; }
+    textarea { width: 100%; height: 120px; padding: 8px 6px; border: 0; border-radius: 8px; font-size: 14px; box-sizing: border-box; resize: vertical; outline: none; }
+    .composer-bar { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding-top: 4px; }
+    .submit-btn { padding: 8px 16px; background: #1677ff; color: #fff; border: none; border-radius: 999px; font-size: 14px; cursor: pointer; }
     .submit-btn:disabled { background: #99c2ff; cursor: not-allowed; }
     .output { margin-top: 18px; padding: 16px; background: #f5f7fa; border-radius: 8px; white-space: pre-wrap; display: none; }
+    .model-select { position: relative; display: inline-block; }
+    .model-trigger { display: inline-flex; align-items: center; gap: 10px; padding: 8px 14px; border: 1px solid #e4e7ee; border-radius: 12px; background: #f4f6fb; color: #222; font-size: 16px; cursor: pointer; }
+    .model-trigger .arrow { color: #8b93a7; font-size: 12px; transition: transform .15s ease; }
+    .model-select.open .arrow { transform: rotate(180deg); }
+    .model-menu { display: none; position: absolute; right: 0; bottom: calc(100% + 8px); min-width: 220px; padding: 8px; border: 1px solid #e7eaf1; border-radius: 16px; background: #fff; box-shadow: 0 12px 30px rgba(30,40,80,0.12); z-index: 5; }
+    .model-select.open .model-menu { display: block; }
+    .model-option { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 12px; border: 0; border-radius: 12px; background: transparent; font-size: 15px; cursor: pointer; text-align: left; }
+    .model-option:hover { background: #f5f7fb; }
+    .model-option .check { color: #3b6cff; opacity: 0; }
+    .model-option.active .check { opacity: 1; }
   </style>
 </head>
 <body>
@@ -21,21 +33,38 @@
     <span class="tag">Day 3 · 前后端 + DeepSeek 已打通</span>
     <h1>我的合规国模实用工具站 V0.3</h1>
     <div class="modes">
-      <button class="mode-btn model-btn active" data-provider="ollama">本地千问</button>
-      <button class="mode-btn model-btn" data-provider="deepseek">DeepSeek</button>
-    </div>
-    <div class="modes">
       <button class="mode-btn active" data-mode="xhs">1. 去 AI 味小红书文案</button>
       <button class="mode-btn" data-mode="aftersale">2. 高情商售后回复</button>
       <button class="mode-btn" data-mode="review">3. 差评痛点提炼</button>
     </div>
-    <textarea id="input" placeholder="把你想改写的文案、客户售后问题或差评粘在这里..."></textarea>
-    <button class="submit-btn" id="runBtn">立即生成</button>
+    <div class="composer">
+      <textarea id="input" placeholder="把你想改写的文案、客户售后问题或差评粘在这里..."></textarea>
+      <div class="composer-bar">
+    <div class="model-select" id="modelSelect">
+      <button type="button" class="model-trigger" id="modelTrigger">
+        <span id="pickedName">本地千问</span>
+        <span class="arrow">▼</span>
+      </button>
+      <div class="model-menu" id="modelMenu">
+        <button type="button" class="model-option active" data-index="0"><span>本地千问</span><span class="check">✓</span></button>
+        <button type="button" class="model-option" data-index="1"><span>本地 DeepSeek</span><span class="check">✓</span></button>
+        <button type="button" class="model-option" data-index="2"><span>DeepSeek 官方</span><span class="check">✓</span></button>
+      </div>
+    </div>
+        <button class="submit-btn" id="runBtn">立即生成</button>
+      </div>
+    </div>
     <div class="output" id="output"></div>
   </div>
   <script>
     let currentMode = "xhs";
     let currentProvider = "ollama";
+    let currentLocal = "qwen";
+    const modelChoices = [
+      { name: "本地千问", sub: "跑在你这台电脑上，不走官方接口", provider: "ollama", local: "qwen" },
+      { name: "本地 DeepSeek", sub: "也跑在你这台电脑上，和千问分开存放", provider: "ollama", local: "deepseek-local" },
+      { name: "DeepSeek 官方", sub: "走 DeepSeek 官方接口，会消耗官方额度", provider: "deepseek", local: "" }
+    ];
     document.querySelectorAll(".mode-btn[data-mode]").forEach(btn => {
       btn.onclick = () => {
         document.querySelectorAll(".mode-btn[data-mode]").forEach(b => b.classList.remove("active"));
@@ -43,27 +72,43 @@
         currentMode = btn.dataset.mode;
       };
     });
-    document.querySelectorAll(".model-btn").forEach(btn => {
-      btn.onclick = () => {
-        document.querySelectorAll(".model-btn").forEach(b => b.classList.remove("active"));
-        btn.classList.add("active");
-        currentProvider = btn.dataset.provider;
+    const modelSelect = document.getElementById("modelSelect");
+    const modelTrigger = document.getElementById("modelTrigger");
+    function applyModelChoice(index) {
+      const choice = modelChoices[index];
+      currentProvider = choice.provider;
+      currentLocal = choice.local;
+      document.getElementById("pickedName").textContent = choice.name;
+      document.querySelectorAll(".model-option").forEach(btn => {
+        btn.classList.toggle("active", Number(btn.dataset.index) === index);
+      });
+    }
+    modelTrigger.onclick = (event) => {
+      event.stopPropagation();
+      modelSelect.classList.toggle("open");
+    };
+    document.querySelectorAll(".model-option").forEach(btn => {
+      btn.onclick = (event) => {
+        event.stopPropagation();
+        applyModelChoice(Number(btn.dataset.index));
+        modelSelect.classList.remove("open");
       };
     });
+    document.addEventListener("click", () => modelSelect.classList.remove("open"));
     document.getElementById("runBtn").onclick = async () => {
       const text = document.getElementById("input").value.trim();
       const out = document.getElementById("output");
       const btn = document.getElementById("runBtn");
       if (!text) { alert("先输入点内容再点生成"); return; }
       btn.disabled = true;
-      btn.textContent = (currentProvider === "ollama" ? "本地千问" : "DeepSeek") + " 正在生成...";
+      btn.textContent = document.getElementById("pickedName").textContent + " 正在生成...";
       out.style.display = "block";
       out.textContent = "请稍等几秒...";
       try {
         const res = await fetch("/api/generate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mode: currentMode, text, provider: currentProvider })
+          body: JSON.stringify({ mode: currentMode, text, provider: currentProvider, local_model: currentLocal })
         });
         const data = await res.json();
         const used = data.provider ? ("本次使用：" + data.provider + "\n\n") : "";
