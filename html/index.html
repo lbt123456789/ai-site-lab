@@ -21,6 +21,10 @@
     <span class="tag">Day 3 · 前后端 + DeepSeek 已打通</span>
     <h1>我的合规国模实用工具站 V0.3</h1>
     <div class="modes">
+      <button class="mode-btn model-btn active" data-provider="ollama">本地千问</button>
+      <button class="mode-btn model-btn" data-provider="deepseek">DeepSeek</button>
+    </div>
+    <div class="modes">
       <button class="mode-btn active" data-mode="xhs">1. 去 AI 味小红书文案</button>
       <button class="mode-btn" data-mode="aftersale">2. 高情商售后回复</button>
       <button class="mode-btn" data-mode="review">3. 差评痛点提炼</button>
@@ -31,11 +35,19 @@
   </div>
   <script>
     let currentMode = "xhs";
-    document.querySelectorAll(".mode-btn").forEach(btn => {
+    let currentProvider = "ollama";
+    document.querySelectorAll(".mode-btn[data-mode]").forEach(btn => {
       btn.onclick = () => {
-        document.querySelectorAll(".mode-btn").forEach(b => b.classList.remove("active"));
+        document.querySelectorAll(".mode-btn[data-mode]").forEach(b => b.classList.remove("active"));
         btn.classList.add("active");
         currentMode = btn.dataset.mode;
+      };
+    });
+    document.querySelectorAll(".model-btn").forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll(".model-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        currentProvider = btn.dataset.provider;
       };
     });
     document.getElementById("runBtn").onclick = async () => {
@@ -44,17 +56,18 @@
       const btn = document.getElementById("runBtn");
       if (!text) { alert("先输入点内容再点生成"); return; }
       btn.disabled = true;
-      btn.textContent = "DeepSeek 正在生成...";
+      btn.textContent = (currentProvider === "ollama" ? "本地千问" : "DeepSeek") + " 正在生成...";
       out.style.display = "block";
       out.textContent = "请稍等几秒...";
       try {
         const res = await fetch("/api/generate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mode: currentMode, text })
+          body: JSON.stringify({ mode: currentMode, text, provider: currentProvider })
         });
         const data = await res.json();
-        out.textContent = data.result || data.error || "没有返回内容";
+        const used = data.provider ? ("本次使用：" + data.provider + "\n\n") : "";
+        out.textContent = data.error ? data.error : (used + (data.result || "没有返回内容"));
       } catch (err) {
         out.textContent = "连接后端失败：" + err.message;
       } finally {

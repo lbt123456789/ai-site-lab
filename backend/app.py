@@ -36,6 +36,45 @@ def allow_request(ip):
     RATE_LOG[ip] = recent
     return True
 
+def post_json(url, payload, headers):
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+def call_model(mode, text, provider=None):
+    messages = [
+        {"role": "system", "content": PROMPTS.get(mode, PROMPTS["xhs"])},
+        {"role": "user", "content": text},
+    ]
+    provider = (provider or os.environ.get("MODEL_PROVIDER", "deepseek")).strip().lower()
+    if provider not in ("deepseek", "ollama"):
+        raise RuntimeError("不支持的模型")
+    if provider == "ollama":
+        base = os.environ.get("OLLAMA_BASE_URL", "http://host.docker.internal:11434").rstrip("/")
+        model = os.environ.get("OLLAMA_MODEL", "modelscope.cn/Qwen/Qwen2.5-1.5B-Instruct-GGUF")
+        res = post_json(
+            base + "/api/chat",
+            {"model": model, "messages": messages, "stream": False},
+            {"Content-Type": "application/json"},
+        )
+        tokens = int(res.get("prompt_eval_count") or 0) + int(res.get("eval_count") or 0)
+        return res["message"]["content"], tokens, "本地千问"
+    key = load_key()
+    if not key:
+        raise RuntimeError("没有找到 DEEPSEEK_API_KEY")
+    res = post_json(
+        "https://api.deepseek.com/chat/completions",
+        {"model": "deepseek-chat", "messages": messages},
+        {"Content-Type": "application/json", "Authorization": "Bearer " + key},
+    )
+    tokens = res.get("usage", {}).get("total_tokens", 0)
+    return res["choices"][0]["message"]["content"], tokens, "DeepSeek"
+
 class Handler(BaseHTTPRequestHandler):
     def _send(self, status, data):
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -66,37 +105,16 @@ class Handler(BaseHTTPRequestHandler):
         req_data = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
         mode = req_data.get("mode", "xhs")
         text = (req_data.get("text") or "").strip()
+        provider = (req_data.get("provider") or "").strip().lower() or None
         if not text:
             self._send(400, {"error": "请先输入内容"})
             return
-        key = load_key()
-        if not key:
-            self._send(500, {"error": "没有找到 DEEPSEEK_API_KEY"})
-            return
         t0 = time.time()
-        payload = json.dumps({
-            "model": "deepseek-chat",
-            "messages": [
-                {"role": "system", "content": PROMPTS.get(mode, PROMPTS["xhs"])},
-                {"role": "user", "content": text},
-            ],
-        }).encode("utf-8")
-        req = urllib.request.Request(
-            "https://api.deepseek.com/chat/completions",
-            data=payload,
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": "Bearer " + key,
-            },
-            method="POST",
-        )
         try:
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                res = json.loads(resp.read().decode("utf-8"))
+            result, tokens, provider = call_model(mode, text, provider)
             cost = round(time.time() - t0, 2)
-            tokens = res.get("usage", {}).get("total_tokens", 0)
-            print(f"[调用成功] 功能={mode} 耗时={cost}秒 消耗Token={tokens}", flush=True)
-            self._send(200, {"result": res["choices"][0]["message"]["content"]})
+            print(f"[调用成功] 模型={provider} 功能={mode} 耗时={cost}秒 消耗Token={tokens}", flush=True)
+            self._send(200, {"result": result, "provider": provider})
         except Exception as e:
             print(f"[调用失败] 功能={mode} 原因={e}", flush=True)
             self._send(502, {"error": "调用失败：" + str(e)})
