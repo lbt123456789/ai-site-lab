@@ -16,7 +16,10 @@ services:
     container_name: ai-site-api
     env_file:
       - .env
+    volumes:
+      - ./logs:/logs
     environment:
+      TZ: Asia/Shanghai
       MODEL_PROVIDER: ollama
       OLLAMA_BASE_URL: http://host.docker.internal:11434
       OLLAMA_MODEL: modelscope.cn/Qwen/Qwen2.5-1.5B-Instruct-GGUF

@@ -1,6 +1,7 @@
 import json
 import os
 import time
+from datetime import datetime
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -9,6 +10,14 @@ PROMPTS = {
     "aftersale": "你是高情商电商售后专家。针对用户的售后场景，写一段先安抚情绪、再给明确解决方案的回复，语气真诚自然，不卑不亢，直接能复制发给客户。",
     "review": "你是电商运营分析师。从用户贴的差评里，按「核心痛点」「具体表现」「改进建议」三块提炼，简短直接，方便马上整改。",
 }
+
+
+def write_access_log(line):
+    print(line, flush=True)
+    log_dir = os.environ.get("ACCESS_LOG_DIR", "/logs")
+    os.makedirs(log_dir, exist_ok=True)
+    with open(os.path.join(log_dir, "access.log"), "a", encoding="utf-8") as f:
+        f.write(line + "\n")
 
 RATE_LOG = {}
 MAX_PER_MIN = 5
@@ -122,7 +131,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             result, tokens, provider = call_model(mode, text, provider, local_model)
             cost = round(time.time() - t0, 2)
-            print(f"[调用成功] 模型={provider} 功能={mode} 耗时={cost}秒 消耗Token={tokens}", flush=True)
+            stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            write_access_log(f"{stamp} [调用成功] 模型={provider} 功能={mode} 耗时={cost}秒 消耗Token={tokens}")
             self._send(200, {"result": result, "provider": provider})
         except Exception as e:
             print(f"[调用失败] 功能={mode} 原因={e}", flush=True)
